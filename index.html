@@ -291,7 +291,7 @@ html.dark .daypill.on .dot { color: rgb(var(--c-onaccent)); }
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .sheet-head h3 { font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: -.02em; }
 .modal { display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 55; }
-.modal-card { background: rgb(var(--c-card)); border-radius: 26px; width: 100%; max-width: 32rem; max-height: 90vh; overflow-y: auto; padding: 20px; box-shadow: 0 30px 80px -20px rgba(0,0,0,.4); animation: pop .34s var(--ease); }
+.modal-card { background: rgb(var(--c-card)); border-radius: 26px; width: 100%; max-width: 32rem; max-height: 90vh; max-height: 90dvh; overflow-y: auto; padding: 20px; box-shadow: 0 30px 80px -20px rgba(0,0,0,.4); animation: pop .34s var(--ease); }
 .modal-card > * + * { margin-top: 16px; }
 .toast { position: fixed; left: 0; right: 0; bottom: calc(var(--dock-h) + 12px); z-index: 70; display: flex; justify-content: center; pointer-events: none; opacity: 0; transform: translateY(8px); transition: opacity .25s, transform .3s var(--ease); padding: 0 16px; }
 .toast.show { opacity: 1; transform: none; }
@@ -597,6 +597,16 @@ button.liftspark { pointer-events: auto; padding: 0; border: 0; background: tran
 .bcph { position: relative; flex-shrink: 0; width: 88px; align-self: flex-start; border-radius: 12px; overflow: hidden; padding: 0; border: 1px solid rgb(var(--c-line) / .7); background: rgb(var(--c-card2)); }
 .bcph .exph { border-radius: 12px; }
 .modal .diagram.photo .exph { aspect-ratio: 4 / 3; }
+
+/* v5.6.5 food guide */
+.fg-list { display: flex; flex-direction: column; }
+.fg-item { padding: 10px 0; border-top: 1px solid rgb(var(--c-line)); display: flex; flex-direction: column; gap: 3px; }
+.fg-item:first-child { border-top: 0; padding-top: 2px; }
+.fg-portion { font-size: 12.5px; font-weight: 700; color: rgb(var(--c-amberink)); }
+.fg-tag { font-size: 10.5px; font-weight: 700; letter-spacing: .02em; padding: 1px 7px; border-radius: 99px; background: rgb(var(--c-card2)); color: rgb(var(--c-mute)); }
+.fg-tips { display: flex; flex-direction: column; gap: 8px; }
+.fg-tips li { display: flex; gap: 9px; font-size: 13px; line-height: 1.4; color: rgb(var(--c-ink)); }
+.fg-tips li i { width: 7px; height: 7px; border-radius: 99px; flex: none; margin-top: .45em; }
 
   </style>
 </head>
@@ -1736,7 +1746,7 @@ const defaultState = {
   dailyMacros: { date: getTodayISO(), calories: 0, protein: 0 }, appsScriptUrl: '', sync: { token: '', auto: false, base: '', lastAt: '', lastAutoDay: '', err: '', clientId: '' },
   // v3
   setLogs: {}, macroHistory: {}, customFoods: DEFAULT_FOODS,
-  settings: { highContrast: false, autoRest: true, restSeconds: 90, restMode: 'smart', stepGoal: 8000, lastSeenVersion: '', deloadEvery: 4, homeAsked: false, homeWeights: [], sound: true, vibrate: true, wakeLock: true, workoutView: 'focus', macroDays: 7, theme: 'light', progressSeg: 'overview', stackInc: 10, stackAddon: false },
+  settings: { highContrast: false, autoRest: true, restSeconds: 90, restMode: 'smart', stepGoal: 8000, lastSeenVersion: '', deloadEvery: 4, homeAsked: false, homeWeights: [], sound: true, vibrate: true, wakeLock: true, workoutView: 'focus', macroDays: 7, theme: 'light', progressSeg: 'overview', stackInc: 10, stackAddon: false, daysPromptDone: false },
   timer: { status: 'idle', duration: 90, endAt: null, remainMs: null },
   // v4
   profile: DEFAULT_PROFILE,
@@ -1923,9 +1933,17 @@ function migrateState(input) {
   return s;
 }
 
+const RESCUE_KEY = 'aptfit_state_rescue';
 function loadState() {
-  try { const raw = localStorage.getItem(STORAGE_KEY); return migrateState(raw ? JSON.parse(raw) : null); }
-  catch (e) { console.error('Failed to load saved state:', e); return migrateState(null); }
+  let raw = null;
+  try { raw = localStorage.getItem(STORAGE_KEY); return migrateState(raw ? JSON.parse(raw) : null); }
+  catch (e) {
+    console.error('Failed to load saved state:', e);
+    // v5.6.5: never lose data — keep the unreadable copy before starting fresh (the next save would overwrite it)
+    try { if (raw && !localStorage.getItem(RESCUE_KEY)) localStorage.setItem(RESCUE_KEY, JSON.stringify({ at: new Date().toISOString(), error: String(e && e.message || e), raw })); } catch (_) {}
+    window.__aptfitRescued = !!raw;
+    return migrateState(null);
+  }
 }
 let appState = loadState();
 function applyProfile() {
@@ -2157,6 +2175,22 @@ function sessionProgress(iso, routine) {
 // =========================================================================
 // HOME
 // =========================================================================
+// v5.6.5: one-time check — the plan was set up Mon/Tue/Thu/Fri, but you train Mon–Thu. Nothing changes unless you tap.
+function daysPromptHTML() {
+  const p = appState.profile;
+  if (appState.settings.daysPromptDone || normDays(p.trainDays).join() !== '1,2,4,5') return '';
+  return `<div class="card p-4 space-y-3" data-testid="days-prompt">
+    <div class="flex items-start gap-3"><span class="w-9 h-9 rounded-xl bg-accentsoft text-accentink flex items-center justify-center shrink-0">${ic('calendar', 'w-5 h-5')}</span>
+      <div class="min-w-0"><p class="text-[15px] font-semibold text-ink">Train Mon–Thu?</p>
+      <p class="text-[13px] text-mute leading-snug mt-0.5">Your plan is set to Mon · Tue · Thu · Fri. Switch to Mon · Tue · Wed · Thu? Past workouts and logs stay exactly as they are.</p></div></div>
+    <div class="grid grid-cols-2 gap-2"><button class="btn btn-soft" data-testid="days-keep" onclick="daysPromptAnswer(false)">Keep as is</button>
+      <button class="btn btn-primary" data-testid="days-switch" onclick="daysPromptAnswer(true)">Switch to Mon–Thu</button></div></div>`;
+}
+function daysPromptAnswer(sw) {
+  if (sw) applyTrainingDays([1, 2, 3, 4]);
+  appState.settings.daysPromptDone = true; saveState(); renderApp();
+  showToast(sw ? 'Plan set to Mon–Thu' : 'Kept Mon · Tue · Thu · Fri — change anytime in Settings');
+}
 function renderHome() {
   const today = getTodayISO(), p = appState.profile;
   const d = new Date();
@@ -2226,6 +2260,7 @@ function renderHome() {
 
   $('mainContent').innerHTML = `
     ${typeof gReconnectCardHTML === 'function' ? gReconnectCardHTML() : ''}
+    ${daysPromptHTML()}
     ${todayCard}
     ${typeof backCareCardHTML === 'function' ? backCareCardHTML() : ''}
     ${typeof weekCheckCardHTML === 'function' ? weekCheckCardHTML() : ''}
@@ -4343,7 +4378,7 @@ function saveFitNote() {
 // The user deploys drive-sync/Code.gs once; the app stores the /exec URL (appState.appsScriptUrl) and a secret token
 // (appState.sync.token). Local data is never touched unless the user confirms a restore (and a safety copy is kept).
 // =========================================================================
-const APP_VERSION = '5.6.4';
+const APP_VERSION = '5.6.5';
 const APPS_SCRIPT_CODE = "/**\n * AptFit Coach \u2014 Google Drive backup & sync (Google Apps Script web app)\n * ---------------------------------------------------------------------\n * Deploy once (see SETUP.md). It stores your whole app (workouts, weights, meals,\n * settings AND your own machine photos) in your Drive:\n *\n *   My Drive / AptFit / aptfit_backup.json            <- always the newest backup\n *   My Drive / AptFit / aptfit_backup_YYYY-MM-DD.json <- one snapshot per day, last 10 kept\n *\n * Endpoints (the app calls these; every call needs your secret token):\n *   GET  -> harmless \"alive\" message (no data, no token)\n *   POST (text/plain JSON body, token INSIDE the body \u2014 never in the URL):\n *     {token, action:'meta'}                      -> when/what was last saved + the list of daily versions\n *     {token, action:'latest'}                    -> the newest backup (meta + state)\n *     {token, action:'version', name:'aptfit_backup_2026-11-18.json'} -> an older snapshot\n *     {token, action:'save', state, clientId, baseSavedAt, force}      -> save\n *\n * CORS: the app POSTs with Content-Type text/plain, so the browser sends no preflight;\n * Apps Script answers with a redirect to script.googleusercontent.com which allows CORS reads.\n *\n * Safety: a save is refused (conflict) if the cloud copy was changed by another device since\n * this device last synced \u2014 unless the app sends force:true after you confirm.\n */\nvar FOLDER_NAME = 'AptFit';\nvar LATEST_NAME = 'aptfit_backup.json';\nvar VERSION_PREFIX = 'aptfit_backup_';\nvar KEEP_VERSIONS = 10;\nvar MAX_BYTES = 12 * 1024 * 1024;       // refuse absurd uploads (the app keeps backups under ~8 MB by shrinking photos)\nvar PROP_TOKEN = 'APTFIT_TOKEN';\nvar PROP_META = 'APTFIT_META';\n\n/** RUN THIS ONCE from the editor (select \"setup\" in the toolbar, press Run). */\nfunction setup() {\n  var props = PropertiesService.getScriptProperties();\n  var token = props.getProperty(PROP_TOKEN);\n  if (!token) {\n    token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');\n    props.setProperty(PROP_TOKEN, token);\n  }\n  var folder = getFolder_();\n  Logger.log('==== AptFit setup complete ====');\n  Logger.log('SECRET TOKEN (paste this into the app):');\n  Logger.log(token);\n  Logger.log('Drive folder: ' + folder.getUrl());\n  Logger.log('Next: Deploy > New deployment > Web app (Execute as: Me, Who has access: Anyone).');\n  return token;\n}\n\n/** Run if you ever need to see the token again. */\nfunction showToken() {\n  Logger.log('SECRET TOKEN: ' + (PropertiesService.getScriptProperties().getProperty(PROP_TOKEN) || '(not set \u2014 run setup first)'));\n}\n\n/** Run to invalidate the old token and make a new one (then paste the new one into the app). */\nfunction resetToken() {\n  PropertiesService.getScriptProperties().deleteProperty(PROP_TOKEN);\n  setup();\n}\n\n/** GET never returns data and never takes a token \u2014 it only says the script is alive (handy to check the URL in a browser). */\nfunction doGet() {\n  return json_({ ok: true, service: 'AptFit sync', hint: 'Open the AptFit app to use this URL. Requests need the secret token and are sent as POST.' });\n}\n\n/** Everything (read AND write) is a POST whose body carries the token, so the token never appears in a URL. */\nfunction doPost(e) {\n  var lock = LockService.getScriptLock();\n  try {\n    lock.waitLock(20000);\n  } catch (err) {\n    return json_({ ok: false, error: 'busy' });\n  }\n  try {\n    var raw = (e && e.postData && e.postData.contents) || '';\n    if (raw.length > MAX_BYTES) return json_({ ok: false, error: 'too_big' });\n    var body = JSON.parse(raw);\n    var auth = checkToken_(body.token);\n    if (auth) return json_({ ok: false, error: auth });\n    var action = body.action || 'meta';\n\n    if (action === 'meta' || action === 'ping') {\n      return json_({ ok: true, meta: readMeta_(), versions: listVersions_(), serverTime: new Date().toISOString() });\n    }\n    if (action === 'latest') {\n      var f = findFile_(LATEST_NAME);\n      if (!f) return json_({ ok: true, empty: true });\n      var env = JSON.parse(f.getBlob().getDataAsString());\n      return json_({ ok: true, meta: env.meta || readMeta_(), state: env.state });\n    }\n    if (action === 'version') {\n      var name = String(body.name || '');\n      if (name.indexOf(VERSION_PREFIX) !== 0 || !/^[A-Za-z0-9_.\\-]+$/.test(name)) return json_({ ok: false, error: 'bad_name' });\n      var vf = findFile_(name);\n      if (!vf) return json_({ ok: false, error: 'not_found' });\n      var venv = JSON.parse(vf.getBlob().getDataAsString());\n      return json_({ ok: true, meta: venv.meta, state: venv.state });\n    }\n    if (action === 'save') return save_(body);\n    return json_({ ok: false, error: 'bad_action' });\n  } catch (err) {\n    return json_({ ok: false, error: 'server_error', detail: String(err) });\n  } finally {\n    lock.releaseLock();\n  }\n}\n\nfunction save_(body) {\n  if (!body.state || typeof body.state !== 'object') return json_({ ok: false, error: 'no_state' });\n  var cur = readMeta_();\n  if (cur && !body.force && body.baseSavedAt !== cur.savedAt) {\n    // someone else (or a fresh install) is about to overwrite a cloud copy it has never seen\n    return json_({ ok: false, error: 'conflict', meta: cur });\n  }\n  var now = new Date();\n  var meta = {\n    savedAt: now.toISOString(),\n    clientId: String(body.clientId || '').slice(0, 64),\n    device: String(body.device || '').slice(0, 80),\n    appVersion: String(body.appVersion || '').slice(0, 20),\n    counts: body.counts && typeof body.counts === 'object' ? body.counts : {}\n  };\n  var text = JSON.stringify({ meta: meta, state: body.state });\n  writeFile_(LATEST_NAME, text);\n  var day = Utilities.formatDate(now, Session.getScriptTimeZone(), 'yyyy-MM-dd');\n  writeFile_(VERSION_PREFIX + day + '.json', text);          // same-day saves overwrite the day's snapshot\n  pruneVersions_();\n  PropertiesService.getScriptProperties().setProperty(PROP_META, JSON.stringify(meta));\n  return json_({ ok: true, meta: meta, versions: listVersions_(), bytes: text.length });\n}\n\n// ---------------------------------------------------------------- helpers\nfunction json_(obj) {\n  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);\n}\n\nfunction checkToken_(given) {\n  var real = PropertiesService.getScriptProperties().getProperty(PROP_TOKEN);\n  if (!real) return 'not_setup';\n  given = String(given || '');\n  if (given.length !== real.length) return 'bad_token';\n  var diff = 0;                                   // constant-time compare\n  for (var i = 0; i < real.length; i++) diff |= real.charCodeAt(i) ^ given.charCodeAt(i);\n  return diff === 0 ? '' : 'bad_token';\n}\n\nfunction getFolder_() {\n  var it = DriveApp.getFoldersByName(FOLDER_NAME);\n  return it.hasNext() ? it.next() : DriveApp.createFolder(FOLDER_NAME);\n}\n\nfunction findFile_(name) {\n  var it = getFolder_().getFilesByName(name);\n  return it.hasNext() ? it.next() : null;\n}\n\nfunction writeFile_(name, text) {\n  var f = findFile_(name);\n  if (f) f.setContent(text); else getFolder_().createFile(name, text, 'application/json');\n}\n\nfunction readMeta_() {\n  var m = PropertiesService.getScriptProperties().getProperty(PROP_META);\n  if (m) { try { return JSON.parse(m); } catch (e) { /* fall through */ } }\n  var f = findFile_(LATEST_NAME);                  // meta missing (e.g. file placed by hand): derive from the file\n  if (!f) return null;\n  try { return JSON.parse(f.getBlob().getDataAsString()).meta || { savedAt: f.getLastUpdated().toISOString() }; }\n  catch (e) { return { savedAt: f.getLastUpdated().toISOString() }; }\n}\n\nfunction listVersions_() {\n  var out = [], it = getFolder_().getFiles();\n  while (it.hasNext()) {\n    var f = it.next(), n = f.getName();\n    if (n.indexOf(VERSION_PREFIX) === 0 && n !== LATEST_NAME) out.push({ name: n, updated: f.getLastUpdated().toISOString(), bytes: f.getSize() });\n  }\n  out.sort(function (a, b) { return a.name < b.name ? 1 : -1; });   // newest day first\n  return out;\n}\n\nfunction pruneVersions_() {\n  var v = listVersions_();\n  for (var i = KEEP_VERSIONS; i < v.length; i++) {\n    var f = findFile_(v[i].name);\n    if (f) f.setTrashed(true);\n  }\n}\n";
 const SYNC_URL_RE = /^https:\/\/script\.google\.com\/[\w\-\/]*\/exec\/?$/;
 const SYNC_ERR = {
@@ -5472,6 +5507,14 @@ window.addEventListener('resize', closeInfo);
 // APP_VERSION lives in m9.js; settings.lastSeenVersion remembers what this device last showed.
 // =========================================================================
 const CHANGELOG = [
+  { v: '5.6.5', date: 'Nov 29, 2026', hi: [
+      'New Food guide in Eat: what to eat freely, what to measure (nuts ≈ 28 g, 1 tbsp nut butter, 2–3 dates) and what to keep rare, with halal flags',
+      'Eating-out tips for Chick-fil-A, The Yemeni House and Babylon, including safe kebab leftovers',
+      'Back Care form cues tightened (pullover, hamstring slides, plank) plus new back-friendly options for laterals, curls and triceps',
+      'Exercise photos now work fully offline, and a one-tap option to train Mon–Thu'], notes: [
+      'Your plan only changes if you tap "Switch to Mon–Thu"; past workouts stay as they are.',
+      'If saved data ever can\'t be read, a backup copy is now kept instead of being overwritten.',
+      'Saved data: one new setting added; nothing removed.'] },
   { v: '5.6.4', date: 'Nov 22, 2026', hi: [
       'Real photos instead of drawings: every exercise now shows a photo of the move, taken from its own checked form video',
       'Tap the photo to play the form video; Back Care moves show a photo too',
@@ -5736,7 +5779,7 @@ window.addEventListener('online', () => { const sh = $('sheet'); if (sh && !sh.c
 // State (additive): appState.shopChecked = { [foodId]: true }.
 // =========================================================================
 const eatUI = { tab: 'days', open: { 'day-1': true } };
-const EAT_TABS = [['days', 'Meals'], ['protein', 'Protein'], ['shop', 'Shop'], ['out', 'Eat out'], ['supps', 'Supps']];
+const EAT_TABS = [['days', 'Meals'], ['guide', 'Food guide'], ['protein', 'Protein'], ['shop', 'Shop'], ['out', 'Eat out'], ['supps', 'Supps']];
 const eatDate = iso => { const d = new Date(iso + 'T12:00:00'); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
 const eatMoney = n => '$' + Number(n).toFixed(2);
 const eatFood = id => FOOD_DATA.foods[id];
@@ -5758,7 +5801,7 @@ function eatSrcHTML(links, label) {
 }
 function guideEat(t) { eatUI.tab = t; renderGuide(true); }
 function guideEatHTML() {
-  const body = { days: eatDaysHTML, protein: guideProteinHTML, shop: eatShopHTML, out: eatOutHTML, supps: eatSuppsHTML }[eatUI.tab] || eatDaysHTML;
+  const body = { days: eatDaysHTML, guide: foodGuideHTML, protein: guideProteinHTML, shop: eatShopHTML, out: eatOutHTML, supps: eatSuppsHTML }[eatUI.tab] || eatDaysHTML;
   return `<div class="gd-seg !p-0" data-testid="eat-tabs">${segHTML(EAT_TABS, eatUI.tab, 'guideEat')}</div>${halalBadgeHTML()}${body()}
     <p class="text-[11.5px] text-soft leading-snug px-1" data-testid="eat-disclaimer">Food and supplement information only, not medical advice. Check labels on the package in your hand, and ask a doctor or pharmacist if you have a health condition or take medicine.</p>`;
 }
@@ -5885,6 +5928,91 @@ function eatSuppsHTML() {
       <ul class="plain">${X.top.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>
     ${['worth_it', 'maybe', 'skip'].map(t => `<section class="space-y-2" data-tier-group="${t}"><div class="flex items-center gap-2 px-1 pt-1"><span class="pill ${TIER_META[t][1]}">${TIER_META[t][0]}</span><p class="text-[12.5px] text-mute">${TIER_META[t][2]}</p></div>${X.tiers[t].map(x => suppHTML(x, t)).join('')}</section>`).join('')}
     <div class="callout warm" data-testid="supp-price-note">${ic('info', 'w-5 h-5')}<p class="text-[12.5px] leading-snug">${esc(X.priceNote)}</p></div>`;
+}
+// ------------------------------------------------------------ food guide ----
+// v5.6.5: what's fine, what to portion and what to keep rare — general, well-established nutrition facts only
+// (no restaurant menu calories). h: 'ok' | 'check' | 'avoid' halal flag; c: Costco-friendly; n: no-cook.
+const FOOD_GUIDE = {
+  free: { title: 'Eat freely', pill: 'good', sub: 'Filling, high-protein or high-volume. Build every meal around these.', items: [
+    { name: 'Rotisserie chicken (skin off)', note: 'Lean protein, ready to eat. Skin is where most of the fat is.', c: 1, n: 1, h: 'ok' },
+    { name: 'Plain nonfat Greek yogurt / skyr', note: '¾–1 cup is ~15–20 g protein. Add berries, not granola.', c: 1, n: 1, h: 'check', hn: 'Check flavored ones for gelatin.' },
+    { name: 'Hard-boiled eggs', note: 'About 6 g protein each. Pre-peeled packs are no-cook.', c: 1, n: 1, h: 'ok' },
+    { name: 'Tuna, salmon or chicken pouches/cans', note: 'In water, not oil. Mix with Greek yogurt or mustard instead of mayo.', c: 1, n: 1, h: 'ok' },
+    { name: 'Vegetables and salad kits', note: 'Baby carrots, cucumbers, snap peas, cherry tomatoes, bagged salad. Kit dressings go in "measured".', c: 1, n: 1, h: 'ok' },
+    { name: 'Whole fruit', note: 'Berries, apples, oranges, bananas — 2–3 pieces a day. Whole fruit, not juice.', c: 1, n: 1, h: 'ok' },
+    { name: 'Water, sparkling water, black coffee, plain tea', note: 'Zero calories. Diet sodas are fine in moderation.', c: 1, n: 1, h: 'ok' },
+    { name: 'Protein shakes (ready-to-drink)', note: 'Handy when protein is short. Pick ~30 g protein, low sugar.', c: 1, n: 1, h: 'check', hn: 'Check the label for gelatin/alcohol-based flavors.' }
+  ]},
+  measured: { title: 'Okay in measured portions', pill: 'amber', sub: 'Healthy, but calorie-dense — easy to overeat. Measure, don\u2019t pour or eat from the bag.', items: [
+    { name: 'Nuts (almonds, pistachios, mixed)', portion: '1 small handful ≈ 28 g (1 oz)', note: '≈ 160–200 kcal. Portion into a small bowl or bag; never eat from the big Costco bag.', c: 1, n: 1, h: 'ok' },
+    { name: 'Peanut or almond butter', portion: '1 tbsp (level)', note: '≈ 90–100 kcal. A heaped spoon is easily double.', c: 1, n: 1, h: 'ok' },
+    { name: 'Dates (Medjool)', portion: '2–3 dates', note: 'Great pre-gym or with coffee. Natural sugar — 2–3, not the whole box.', c: 1, n: 1, h: 'ok' },
+    { name: 'Olive oil', portion: '1–2 tsp per meal (1 tbsp max)', note: '1 tbsp ≈ 120 kcal. Drizzle with a spoon, not straight from the bottle.', c: 1, n: 1, h: 'ok' },
+    { name: 'Cheese', portion: '~30 g (1 slice / 1 Babybel / a matchbox-size piece)', note: '≈ 100–120 kcal for full-fat; light versions are about half.', c: 1, n: 1, h: 'check', hn: 'Some cheeses use animal rennet — choose microbial/vegetable rennet if you prefer.' },
+    { name: 'Avocado', portion: '⅓ of a medium avocado', note: '≈ 80 kcal. Guacamole cups are pre-portioned.', c: 1, n: 1, h: 'ok' },
+    { name: 'Hummus', portion: '2–4 tbsp', note: 'About 70 kcal per 2 tbsp. Dip vegetables, not just bread.', c: 1, n: 1, h: 'ok' },
+    { name: 'Bread, pita, wraps', portion: '1–2 slices or ½ large pita per meal', note: 'Fine as a side; the portion is what matters.', c: 1, n: 1, h: 'ok' },
+    { name: 'Rice, quinoa, oats', portion: 'About 1 cup cooked (fist-size) / ½ cup dry oats', note: 'Fuel for training days. Microwave pouches are no-cook.', c: 1, n: 1, h: 'ok' },
+    { name: 'Dark chocolate (70%+)', portion: '2 squares (~20 g)', note: '≈ 110 kcal. A treat that fits.', c: 1, n: 1, h: 'check', hn: 'Check for alcohol-based flavorings.' },
+    { name: 'Salad dressing, garlic sauce, mayo', portion: '1 tbsp', note: 'Mostly oil — the hidden calories in an otherwise good meal.', c: 1, n: 1, h: 'ok' },
+    { name: 'Dried fruit and granola', portion: '2 tbsp dried fruit / ¼ cup granola', note: 'Small volume, lots of sugar and calories.', c: 1, n: 1, h: 'check', hn: 'Check granola/bars for gelatin.' }
+  ]},
+  rare: { title: 'Avoid or keep rare', pill: 'bad', sub: 'Why each one is on this list.', items: [
+    { name: 'Pork, ham, bacon, pepperoni, lard', note: 'Not halal. Watch pizza toppings, breakfast sandwiches and "bacon bits".', h: 'avoid' },
+    { name: 'Gelatin (gummies, marshmallows, some yogurts and desserts)', note: 'Usually pork-derived unless the label says beef/fish/halal gelatin.', h: 'avoid' },
+    { name: 'Alcohol and alcohol flavorings', note: 'Not halal. Look for wine, rum, liqueur or "flavored with" on sauces and desserts.', h: 'avoid' },
+    { name: 'Fried foods (breaded chicken, fries, chips, samosas)', note: 'Frying roughly doubles the calories of the same food — keep for rare treats.' },
+    { name: 'Sugary drinks: soda, juice, sweet tea, sweetened coffee drinks', note: 'Lots of calories that don\u2019t fill you up. Juice is not the same as fruit.' },
+    { name: 'Pastries, desserts, candy, sweets', note: 'Easy to eat a lot without feeling full; save for occasions.' },
+    { name: 'Big rice platters and "family size" plates', note: 'A restaurant rice platter can be 3–4 portions. Box half before you start.' },
+    { name: 'Creamy sauces and extra dips by the cup', note: 'Calories add up fast; ask for them on the side.' },
+    { name: 'Processed deli meats in large amounts', note: 'High in salt; also check for pork. A few slices are fine.', h: 'check' }
+  ]},
+  places: [
+    { key: 'cfa', name: 'Chick-fil-A', tips: [
+      ['good', 'Pick grilled: grilled nuggets, grilled chicken sandwich, cool wrap or a market salad with grilled chicken.'],
+      ['good', 'Sides: fruit cup, side salad or a small fries only occasionally.'],
+      ['amber', 'Sauces add up fast — one packet. The creamy/sweet ones (Chick-fil-A sauce, Polynesian, ranch) are the richest; check the official nutrition page in Eat out.'],
+      ['amber', 'Breaded nuggets/sandwiches are fried — fine once in a while, not as the default.'],
+      ['bad', 'Skip bacon and sausage items (pork). Drinks: unsweetened tea, water or diet.']
+    ]},
+    { key: 'yemeni', name: 'The Yemeni House', tips: [
+      ['good', 'Saltah (fenugreek stew) is a good choice — the bread with it is where the calories are, so have one piece.'],
+      ['good', 'Mandi or haneeth: take about 150–200 g of meat (chicken is leaner; lamb/haneeth is fattier — have it less often), skin off.'],
+      ['amber', 'Rice: about 1 cup (a fist) and box the rest — platters are made to share.'],
+      ['amber', 'Bread: plain tannour/khubz — one piece. Flaky malawah is richer, keep it rare.'],
+      ['good', 'Add salad and sahawiq (hot sauce) freely. Ask for tea with less sugar; desserts like bint al-sahn are a treat.']
+    ]},
+    { key: 'babylon', name: 'Babylon Restaurant', tips: [
+      ['good', 'Best picks: grilled chicken (shish taouk) or beef shish kebab. Kofta occasionally — ground meat is fattier.'],
+      ['good', 'Fill up on salad (dressing on the side), plus a few spoons of hummus and half a pita.'],
+      ['amber', 'Garlic sauce (toum) is mostly oil — a teaspoon or two, not the whole cup.'],
+      ['good', 'Per meal: about 150–200 g of cooked meat (palm-and-a-half), which is roughly 40–60 g of protein.'],
+      ['good', 'Leftovers: 20 kebab pieces over 2–3 days is fine if they go in the fridge within 2 hours (1 hour above 90 °F) and are eaten within 3–4 days. Reheat to 165 °F (steaming hot all through), or freeze portions you won’t reach in time.']
+    ]}
+  ],
+  sources: [['USDA FoodData Central (portions and calories)', 'https://fdc.nal.usda.gov/'], ['USDA FSIS — Leftovers and food safety (2-hour rule, 3–4 days)', 'https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/leftovers-and-food-safety'], ['Chick-fil-A nutrition', 'https://www.chick-fil-a.com/nutrition-allergens']]
+};
+const FG_HALAL = { ok: ['good', 'Halal OK'], check: ['amber', 'Check label'], avoid: ['bad', 'Not halal'] };
+function foodGuideItemHTML(x) {
+  const hf = x.h && halalOn() && (x.h !== 'ok') ? `<span class="pill ${FG_HALAL[x.h][0]} hpill" data-halal="${x.h}">${FG_HALAL[x.h][1]}</span>` : '';
+  const tags = [x.n ? 'No-cook' : '', x.c ? 'Costco' : ''].filter(Boolean).map(t => `<span class="fg-tag">${t}</span>`).join('');
+  return `<li class="fg-item" data-testid="fg-item"><div class="flex items-start justify-between gap-2"><b class="text-[14px] text-ink leading-snug min-w-0">${esc(x.name)}</b>${hf}</div>
+    ${x.portion ? `<p class="fg-portion" data-testid="fg-portion">${esc(x.portion)}</p>` : ''}
+    <p class="text-[12.5px] text-mute leading-snug">${esc(x.note)}${x.hn && halalOn() ? ' <span class="text-amberink">' + esc(x.hn) + '</span>' : ''}</p>${tags ? `<div class="flex gap-1.5 pt-0.5">${tags}</div>` : ''}</li>`;
+}
+function foodGuideHTML() {
+  const G = FOOD_GUIDE, dot = { good: 'var(--c-accent)', amber: 'var(--c-amber)', bad: 'var(--c-bad)' };
+  const group = k => { const g = G[k]; return `<section class="card p-4 space-y-3" data-testid="fg-${k}"><div class="flex items-center gap-2"><span class="pill ${g.pill}">${esc(g.title)}</span><span class="text-[12px] text-mute">${g.items.length} items</span></div>
+    <p class="text-[12.5px] text-mute leading-snug">${esc(g.sub)}</p><ul class="fg-list">${g.items.map(foodGuideItemHTML).join('')}</ul></section>`; };
+  const place = P => `<div class="card p-4 space-y-2" data-testid="fg-place-${P.key}"><h3 class="text-[16px] font-bold text-ink leading-snug">${esc(P.name)}</h3>
+    <ul class="fg-tips">${P.tips.map(([t, s]) => `<li data-tone="${t}"><i style="background:rgb(${dot[t]})"></i><span>${esc(s)}</span></li>`).join('')}</ul></div>`;
+  return `<div class="card hero p-5 space-y-2" data-testid="food-guide"><p class="label-xs">Food guide</p><h2 class="text-[22px] leading-7 font-bold tracking-tight text-ink">What's fine, what to measure, what to keep rare</h2>
+      <p class="text-[13px] text-mute leading-snug">For your goal (${fmtBody(GOAL_KG, 0)} ${bodyUnit()}, ${fmtInt(KCAL_LOW)}–${fmtInt(KCAL_HIGH)} kcal, ${PRO_LOW}–${PRO_HIGH} g protein): fill up on the first list, measure the second, keep the third rare. Calories are typical values for the portion shown.</p></div>
+    ${group('free')}${group('measured')}${group('rare')}
+    <div class="flex items-center gap-2 px-1 pt-1"><p class="label-xs">Eating out</p><span class="text-[12px] text-mute">General guidance, no menu calories</span></div>
+    ${G.places.map(place).join('')}
+    ${eatSrcHTML(G.sources)}`;
 }
 
 // =========================================================================
@@ -6163,6 +6291,17 @@ Object.assign(BACK_VIDEOS, {
   h_bw_calf: [['Single-Leg Calf Raise', 'Hospital for Special Surgery', 'qPd73snQfUs']]
 });
 EXLIB.x_hipthrust.setupTip = 'Upper back on the bench edge, dumbbell on your hips. Tuck your pelvis, drive through your heels and stop when hips line up with knees and shoulders — ribs down, no arching at the top.';
+
+// v5.6.5: back-safety cues + reel-review tips (text only — no new videos unless frame-verified)
+(function () {
+  const add = (id, t) => { if (EXLIB[id] && !String(EXLIB[id].setupTip || '').includes(t)) EXLIB[id].setupTip = (EXLIB[id].setupTip || '') + ' ' + t; };
+  add('h_dbpullover', 'Back care: knees bent, feet flat, ribs down — your low back stays on the floor. Only go as far back as you can without your ribs flaring or your back arching.');
+  add('h_bw_hamslide', 'Back care: keep hips level and ribs down. If your low back takes over, do it with hips down on the floor (heel slides only).');
+  add('home_5', 'Back care: hips level with your shoulders — stop the set if your low back sags. Quiet extra finisher: hold a shallow half-squat (ribs down, knees tracking your toes) and slowly raise both arms forward to shoulder height 8–10 times, 30–40 s.');
+  add('thu_4', 'Back-friendly option: lie chest-down on the incline bench (30–45°) and raise the dumbbells out to the sides — the pad stops swinging and arching, so go lighter.');
+  ['mon_5', 'thu_6', 'x_dbcurl', 'x_cablecurl'].forEach(id => add(id, 'Strict-curl option: brace the backs of your upper arms on a waist-height bar (a Smith bar, if your gym has one) or the incline bench pad so your elbows can’t drift or swing.'));
+  add('x_dbtri', 'Alternative: lying dumbbell skull crushers on the flat bench (feet up on the bench if your back arches). With a Smith machine, set the bar just above your elbows so it stops them drifting.');
+})();
 
 // ---------------------------------------------------------------- plan + phases ----
 function backWeek(iso) {
@@ -6571,6 +6710,7 @@ window.addEventListener('resize', setDockH);
   applyTheme(); loadTimerFromState(); renderApp(); updateTimerUI(); setDockH();
   maybeOnboard();
   try { launchActionFromURL(); } catch (e) { /* shortcuts never block the app */ }
+  if (window.__aptfitRescued) setTimeout(() => showToast('Saved data could not be read — a backup copy was kept on this device', true), 600);
   try { versionBoot(); } catch (e) { /* the notice is optional */ }
   try { gBoot(); } catch (e) { /* sync never blocks the app */ }
 })();
